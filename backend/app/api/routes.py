@@ -2,6 +2,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.agents.chat_agent import router as agent_router, ChatAgent
+from app.agents.debug_agent import DebugAgent, DebugResult
+from app.agents.review_agent import CodeReviewAgent
+from app.agents.test_agent import TestAgent, TestCase
 from app.ai.providers import LLMMessage
 
 
@@ -36,10 +39,62 @@ class ProvidersResponse(BaseModel):
     default: str | None
 
 
+class DebugRequest(BaseModel):
+    error: str
+    stack_trace: str | None = None
+    file_context: str | None = None
+    use_ai: bool = True
+
+
+class DebugResponse(BaseModel):
+    likely_file: str | None
+    problem: str
+    suggested_fix: str
+    confidence: int
+    context_lines: list[str] | None = None
+
+
+class ReviewRequest(BaseModel):
+    file_path: str | None = None
+    use_ai: bool = False
+
+
+class TestRequest(BaseModel):
+    file_path: str
+    test_type: str = "unit"
+    framework: str | None = None
+    use_ai: bool = True
+
+
+class TestRunRequest(BaseModel):
+    test_path: str | None = None
+
+
 def get_default_agent() -> ChatAgent:
     agent = agent_router.get_default()
     if not agent:
         raise HTTPException(status_code=400, detail="No agent available. Create one first.")
+    return agent
+
+
+def get_debug_agent() -> DebugAgent:
+    agent = agent_router.get_debug_agent()
+    if not agent:
+        raise HTTPException(status_code=400, detail="Debug agent not initialized. Load a project first.")
+    return agent
+
+
+def get_review_agent() -> CodeReviewAgent:
+    agent = agent_router.get_review_agent()
+    if not agent:
+        raise HTTPException(status_code=400, detail="Review agent not initialized. Load a project first.")
+    return agent
+
+
+def get_test_agent() -> TestAgent:
+    agent = agent_router.get_test_agent()
+    if not agent:
+        raise HTTPException(status_code=400, detail="Test agent not initialized. Load a project first.")
     return agent
 
 
@@ -150,3 +205,102 @@ def list_providers():
 def clear_history(agent: ChatAgent = Depends(get_default_agent)):
     agent.clear_history()
     return {"message": "History cleared"}
+
+
+@api_router.post("/debug", response_model=DebugResponse)
+async def debug_error(request: DebugRequest, agent: DebugAgent = Depends(get_debug_agent)):
+    try:
+        if request.use_ai:
+            result = await agent.analyze_with_ai(
+                error_message=request.error,
+                stack_trace=request.stack_trace,
+                file_context=request.file_context,
+            )
+        else:
+            result = agent.analyze_error(
+                error_message=request.error,
+                stack_trace=request.stack_trace,
+                file_context=request.file_context,
+            )
+        return DebugResponse(
+            likely_file=result.likely_file,
+            problem=result.problem,
+            suggested_fix=result.suggested_fix,
+            confidence=result.confidence,
+            context_lines=result.context_lines,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.post("/debug/auto-fix")
+async def debug_auto_fix(request: DebugRequest, agent: DebugAgent = Depends(get_debug_agent)):
+    try:
+        result = await agent.auto_fix(
+            error_message=request.error,
+            stack_trace=request.stack_trace,
+        )
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.post("/review")
+async def review_code(request: ReviewRequest, agent: CodeReviewAgent = Depends(get_review_agent)):
+    try:
+        if request.file_path:
+            if not agent.chat_agent or not agent.chat_agent.project_context:
+                raise HTTPException(status_code=400, detail="No project loaded")
+            content = agent.chat_agent.project_context.get_file(request.file_path)
+            if not content:
+                raise HTTPException(status_code=404, detail="File not found")
+            if request.use_ai:
+                issues = await agent.ai_review(request.file_path, content)
+                return {"file": request.file_path, "issues": [
+                    {"severity": i.severity, "category": i.category, "line": i.line,
+                     "message": i.message, "suggestion": i.suggestion}
+                    for i in issues
+                ]}
+            else:
+                issues = agent.scan_file(request.file_path, content)
+                return {"file": request.file_path, "issues": [
+                    {"severity": i.severity, "category": i.category, "line": i.line,
+                     "message": i.message, "suggestion": i.suggestion, "code": i.code_snippet}
+                    for i in issues
+                ]}
+        else:
+            return agent.review_project()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.post("/test/generate")
+async def generate_tests(request: TestRequest, agent: TestAgent = Depends(get_test_agent)):
+    try:
+        if request.use_ai:
+            tests = await agent.ai_generate_tests(
+                file_path=request.file_path,
+                test_type=request.test_type,
+                framework=request.framework,
+            )
+        else:
+            tests = agent.generate_tests(
+                file_path=request.file_path,
+                test_type=request.test_type,
+                framework=request.framework,
+            )
+        return {"tests": [
+            {"name": t.name, "code": t.code, "type": t.type}
+            for t in tests
+        ]}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.post("/test/run")
+def run_tests(request: TestRunRequest, agent: TestAgent = Depends(get_test_agent)):
+    try:
+        result = agent.run_tests(request.test_path)
+        return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

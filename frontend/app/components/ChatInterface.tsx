@@ -11,7 +11,30 @@ interface FileNode {
   name: string;
   path: string;
   type: "file" | "directory";
-  children?: FileNode[];
+  children?: Record<string, FileNode>;
+}
+
+type AgentMode = "chat" | "debug" | "review" | "test";
+
+interface DebugResult {
+  likely_file: string | null;
+  problem: string;
+  suggested_fix: string;
+  confidence: number;
+  context_lines: string[] | null;
+}
+
+interface ReviewResult {
+  total_files?: number;
+  total_issues?: number;
+  by_severity?: Record<string, number>;
+  by_category?: Record<string, number>;
+  issues?: any[];
+  file?: string;
+}
+
+interface TestResult {
+  tests: Array<{ name: string; code: string; type: string }>;
 }
 
 export default function ChatInterface() {
@@ -25,6 +48,12 @@ export default function ChatInterface() {
   const [showSidebar, setShowSidebar] = useState(true);
   const [providers, setProviders] = useState<string[]>([]);
   const [selectedProvider, setSelectedProvider] = useState("");
+  const [agentMode, setAgentMode] = useState<AgentMode>("chat");
+  const [debugError, setDebugError] = useState("");
+  const [debugStackTrace, setDebugStackTrace] = useState("");
+  const [reviewFile, setReviewFile] = useState("");
+  const [testFile, setTestFile] = useState("");
+  const [testType, setTestType] = useState("unit");
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -96,7 +125,7 @@ export default function ChatInterface() {
     
     for (const file of files.sort()) {
       const parts = file.split("/");
-      let current = root;
+      let current: Record<string, FileNode> = root;
       
       for (let i = 0; i < parts.length; i++) {
         const part = parts[i];
@@ -108,10 +137,10 @@ export default function ChatInterface() {
             name: part,
             path,
             type: isLast ? "file" : "directory",
-            children: isLast ? undefined : {},
+            children: isLast ? undefined : {} as Record<string, FileNode>,
           };
         }
-        if (!isLast) {
+        if (!isLast && current[part].children) {
           current = current[part].children as Record<string, FileNode>;
         }
       }
@@ -120,41 +149,43 @@ export default function ChatInterface() {
     return Object.values(root);
   };
 
-  const renderFileTree = (nodes: FileNode[], depth = 0) => (
-    <ul style={{ paddingLeft: `${depth * 16}px` }}>
-      {nodes.map((node) => (
-        <li key={node.path} style={{ listStyle: "none", cursor: "pointer" }}>
-          {node.type === "directory" ? (
-            <div
-              onClick={() => setSelectedFile(node.path)}
-              style={{
-                color: selectedFile === node.path ? "#3b82f6" : "inherit",
-                fontWeight: selectedFile === node.path ? "bold" : "normal",
-              }}
-            >
-              📁 {node.name}
-            </div>
-          ) : (
-            <div
-              onClick={() => {
-                setSelectedFile(node.path);
-                loadFileContent(node.path);
-              }}
-              style={{
-                color: selectedFile === node.path ? "#3b82f6" : "inherit",
-                fontWeight: selectedFile === node.path ? "bold" : "normal",
-              }}
-            >
-              📄 {node.name}
-            </div>
-          )}
-          {node.children && Object.keys(node.children).length > 0 && (
-            renderFileTree(Object.values(node.children), depth + 1)
-          )}
-        </li>
-      ))}
-    </ul>
-  );
+  const renderFileTree = (nodes: FileNode[], depth = 0) => {
+    return (
+      <ul style={{ paddingLeft: `${depth * 16}px` }}>
+        {nodes.map((node) => (
+          <li key={node.path} style={{ listStyle: "none", cursor: "pointer" }}>
+            {node.type === "directory" ? (
+              <div
+                onClick={() => setSelectedFile(node.path)}
+                style={{
+                  color: selectedFile === node.path ? "#3b82f6" : "inherit",
+                  fontWeight: selectedFile === node.path ? "bold" : "normal",
+                }}
+              >
+                📁 {node.name}
+              </div>
+            ) : (
+              <div
+                onClick={() => {
+                  setSelectedFile(node.path);
+                  loadFileContent(node.path);
+                }}
+                style={{
+                  color: selectedFile === node.path ? "#3b82f6" : "inherit",
+                  fontWeight: selectedFile === node.path ? "bold" : "normal",
+                }}
+              >
+                📄 {node.name}
+              </div>
+            )}
+            {node.children && Object.keys(node.children).length > 0 && (
+              renderFileTree(Object.values(node.children), depth + 1)
+            )}
+          </li>
+        ))}
+      </ul>
+    );
+  };
 
   const loadFileContent = async (path: string) => {
     try {
@@ -167,7 +198,7 @@ export default function ChatInterface() {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleChatSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim() || isLoading) return;
 
@@ -233,9 +264,167 @@ export default function ChatInterface() {
     }
   };
 
+  const handleDebugSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!debugError.trim() || isLoading) return;
+
+    const errorMsg = debugError;
+    const stackTrace = debugStackTrace;
+    addMessage("user", `[Debug] Error: ${errorMsg}${stackTrace ? `\nStack: ${stackTrace}` : ""}`);
+    setDebugError("");
+    setDebugStackTrace("");
+    setIsLoading(true);
+
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/debug`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          error: errorMsg,
+          stack_trace: stackTrace || undefined,
+          use_ai: true,
+        }),
+      });
+
+      if (!res.ok) throw new Error("Debug request failed");
+
+      const data: DebugResult = await res.json();
+      let response = `**Debug Analysis**\n`;
+      response += `**Likely File:** ${data.likely_file || "Unknown"}\n`;
+      response += `**Problem:** ${data.problem}\n`;
+      response += `**Confidence:** ${data.confidence}%\n\n`;
+      response += `**Suggested Fix:**\n${data.suggested_fix}\n`;
+      if (data.context_lines) {
+        response += `\n**Context:**\n\`\`\`\n${data.context_lines.join("\n")}\n\`\`\``;
+      }
+      addMessage("assistant", response);
+    } catch (e) {
+      addMessage("system", `Error: ${e instanceof Error ? e.message : "Unknown error"}`);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleReviewSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isLoading) return;
+
+    addMessage("user", `[Code Review] ${reviewFile ? `File: ${reviewFile}` : "Full project"}`);
+    setIsLoading(true);
+
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/review`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          file_path: reviewFile || undefined,
+          use_ai: false,
+        }),
+      });
+
+      if (!res.ok) throw new Error("Review request failed");
+
+      const data: ReviewResult = await res.json();
+      let response = `**Code Review Results**\n`;
+      
+      if (data.total_files !== undefined) {
+        response += `**Files:** ${data.total_files} | **Issues:** ${data.total_issues}\n`;
+        response += `**By Severity:** ${JSON.stringify(data.by_severity)}\n`;
+        response += `**By Category:** ${JSON.stringify(data.by_category)}\n\n`;
+        if (data.issues && data.issues.length > 0) {
+          response += `**Top Issues:**\n`;
+          data.issues.slice(0, 10).forEach((issue: any) => {
+            response += `- [${issue.severity.toUpperCase()}] ${issue.file}:${issue.line} - ${issue.message}\n`;
+          });
+        }
+      } else if (data.file) {
+        response += `**File:** ${data.file}\n`;
+        if (data.issues && data.issues.length > 0) {
+          data.issues.forEach((issue: any) => {
+            response += `- [${issue.severity.toUpperCase()}] Line ${issue.line}: ${issue.message}\n  Fix: ${issue.suggestion}\n`;
+          });
+        } else {
+          response += "No issues found.\n";
+        }
+      }
+      addMessage("assistant", response);
+    } catch (e) {
+      addMessage("system", `Error: ${e instanceof Error ? e.message : "Unknown error"}`);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleTestSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!testFile.trim() || isLoading) return;
+
+    const file = testFile;
+    addMessage("user", `[Test Generator] File: ${file} | Type: ${testType}`);
+    setTestFile("");
+    setIsLoading(true);
+
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/test/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          file_path: file,
+          test_type: testType,
+          use_ai: true,
+        }),
+      });
+
+      if (!res.ok) throw new Error("Test generation failed");
+
+      const data: TestResult = await res.json();
+      let response = `**Generated Tests**\n`;
+      data.tests.forEach((test) => {
+        response += `\n**File:** ${test.name} (${test.type})\n`;
+        response += `\`\`\`\n${test.code}\n\`\`\`\n`;
+      });
+      addMessage("assistant", response);
+    } catch (e) {
+      addMessage("system", `Error: ${e instanceof Error ? e.message : "Unknown error"}`);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    switch (agentMode) {
+      case "chat":
+        handleChatSubmit(e);
+        break;
+      case "debug":
+        handleDebugSubmit(e);
+        break;
+      case "review":
+        handleReviewSubmit(e);
+        break;
+      case "test":
+        handleTestSubmit(e);
+        break;
+    }
+  };
+
   const stopGeneration = () => {
     abortControllerRef.current?.abort();
     setIsLoading(false);
+  };
+
+  const agentLabels: Record<AgentMode, string> = {
+    chat: "💬 Chat",
+    debug: "🐛 Debug",
+    review: "🔍 Review",
+    test: "🧪 Test",
+  };
+
+  const agentPlaceholders: Record<AgentMode, string> = {
+    chat: "Ask DevMind anything about your project...",
+    debug: "Paste error message here...",
+    review: "Enter file path to review (or leave empty for full project)...",
+    test: "Enter file path to generate tests for...",
   };
 
   return (
@@ -297,6 +486,25 @@ export default function ChatInterface() {
           </button>
         </header>
 
+        {/* Agent Mode Selector */}
+        <div className="border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3">
+          <div className="flex gap-2 overflow-x-auto pb-2">
+            {(["chat", "debug", "review", "test"] as AgentMode[]).map((mode) => (
+              <button
+                key={mode}
+                onClick={() => setAgentMode(mode)}
+                className={`px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors ${
+                  agentMode === mode
+                    ? "bg-blue-600 text-white"
+                    : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600"
+                }`}
+              >
+                {agentLabels[mode]}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* File Content Preview */}
         {selectedFile && (
           <div className="border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 p-3 max-h-64 overflow-auto">
@@ -309,62 +517,177 @@ export default function ChatInterface() {
           </div>
         )}
 
-        {/* Messages */}
-        <main className="flex-1 overflow-y-auto p-4 space-y-4">
-          {messages.map((msg, idx) => (
-            <div
-              key={idx}
-              className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-            >
-              <div
-                className={`max-w-3xl px-4 py-2 rounded-lg ${
-                  msg.role === "user"
-                    ? "bg-blue-600 text-white rounded-br-none"
-                    : msg.role === "system"
-                    ? "bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 text-sm italic"
-                    : "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-bl-none"
-                }`}
-              >
-                {msg.role === "assistant" && (
-                  <div className="text-xs text-gray-400 mb-1">DevMind AI</div>
+        {/* Agent-Specific Input Forms */}
+        <form onSubmit={handleSubmit} className="p-4 border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
+          {agentMode === "chat" && (
+            <div className="flex gap-2">
+              <textarea
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder={agentPlaceholders.chat}
+                className="flex-1 px-4 py-2 border rounded-lg resize-none dark:bg-gray-700 dark:border-gray-600"
+                rows={3}
+                disabled={isLoading}
+              />
+              <div className="flex flex-col justify-between">
+                <button
+                  type="submit"
+                  disabled={!input.trim() || isLoading}
+                  className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
+                >
+                  Send
+                </button>
+                {isLoading && (
+                  <button
+                    type="button"
+                    onClick={stopGeneration}
+                    className="px-6 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 mt-2"
+                  >
+                    Stop
+                  </button>
                 )}
-                <div className="whitespace-pre-wrap">{msg.content}</div>
               </div>
             </div>
-          ))}
-          <div ref={messagesEndRef} />
-        </main>
+          )}
 
-        {/* Input Area */}
-        <form onSubmit={handleSubmit} className="p-4 border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-          <div className="flex gap-2">
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask DevMind anything about your project..."
-              className="flex-1 px-4 py-2 border rounded-lg resize-none dark:bg-gray-700 dark:border-gray-600"
-              rows={3}
-              disabled={isLoading}
-            />
-            <div className="flex flex-col justify-between">
-              <button
-                type="submit"
-                disabled={!input.trim() || isLoading}
-                className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
-              >
-                Send
-              </button>
-              {isLoading && (
+          {agentMode === "debug" && (
+            <div className="space-y-2">
+              <textarea
+                value={debugError}
+                onChange={(e) => setDebugError(e.target.value)}
+                placeholder={agentPlaceholders.debug}
+                className="w-full px-4 py-2 border rounded-lg resize-none dark:bg-gray-700 dark:border-gray-600"
+                rows={3}
+                disabled={isLoading}
+              />
+              <textarea
+                value={debugStackTrace}
+                onChange={(e) => setDebugStackTrace(e.target.value)}
+                placeholder="Stack trace (optional)..."
+                className="w-full px-4 py-2 border rounded-lg resize-none dark:bg-gray-700 dark:border-gray-600"
+                rows={2}
+                disabled={isLoading}
+              />
+              <div className="flex gap-2">
                 <button
-                  type="button"
-                  onClick={stopGeneration}
-                  className="px-6 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 mt-2"
+                  type="submit"
+                  disabled={!debugError.trim() || isLoading}
+                  className="px-6 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 disabled:opacity-50"
                 >
-                  Stop
+                  Analyze
                 </button>
-              )}
+                {isLoading && (
+                  <button
+                    type="button"
+                    onClick={stopGeneration}
+                    className="px-6 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
+                  >
+                    Stop
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
+          )}
+
+          {agentMode === "review" && (
+            <div className="space-y-2">
+              <input
+                type="text"
+                value={reviewFile}
+                onChange={(e) => setReviewFile(e.target.value)}
+                placeholder={agentPlaceholders.review}
+                className="w-full px-4 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                disabled={isLoading}
+              />
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="px-6 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:opacity-50"
+                >
+                  Review
+                </button>
+                {isLoading && (
+                  <button
+                    type="button"
+                    onClick={stopGeneration}
+                    className="px-6 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
+                  >
+                    Stop
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {agentMode === "test" && (
+            <div className="space-y-2">
+              <input
+                type="text"
+                value={testFile}
+                onChange={(e) => setTestFile(e.target.value)}
+                placeholder={agentPlaceholders.test}
+                className="w-full px-4 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                disabled={isLoading}
+              />
+              <select
+                value={testType}
+                onChange={(e) => setTestType(e.target.value)}
+                className="w-full px-4 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                disabled={isLoading}
+              >
+                <option value="unit">Unit Tests</option>
+                <option value="integration">Integration Tests</option>
+                <option value="edge">Edge Cases</option>
+              </select>
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={!testFile.trim() || isLoading}
+                  className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50"
+                >
+                  Generate Tests
+                </button>
+                {isLoading && (
+                  <button
+                    type="button"
+                    onClick={stopGeneration}
+                    className="px-6 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
+                  >
+                    Stop
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Messages */}
+          <main className="flex-1 overflow-y-auto p-4 space-y-4">
+            {messages.map((msg, idx) => (
+              <div
+                key={idx}
+                className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
+              >
+                <div
+                  className={`max-w-3xl px-4 py-2 rounded-lg ${
+                    msg.role === "user"
+                      ? "bg-blue-600 text-white rounded-br-none"
+                      : msg.role === "system"
+                      ? "bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 text-sm italic"
+                      : "bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-bl-none"
+                  }`}
+                >
+                  {msg.role === "assistant" && (
+                    <div className="text-xs text-gray-400 mb-1">
+                      DevMind AI {agentMode !== "chat" && `(${agentLabels[agentMode]})`}
+                    </div>
+                  )}
+                  <div className="whitespace-pre-wrap">{msg.content}</div>
+                </div>
+              </div>
+            ))}
+            <div ref={messagesEndRef} />
+          </main>
         </form>
       </div>
     </div>

@@ -4,6 +4,9 @@ from typing import Any
 
 from app.ai.brain import brain
 from app.ai.providers import LLMMessage
+from app.agents.debug_agent import DebugAgent
+from app.agents.review_agent import CodeReviewAgent
+from app.agents.test_agent import TestAgent
 
 
 class ProjectContext:
@@ -154,17 +157,35 @@ When working with a project:
 class AgentRouter:
     def __init__(self):
         self.agents: dict[str, ChatAgent] = {}
+        self.debug_agent: DebugAgent | None = None
+        self.review_agent: CodeReviewAgent | None = None
+        self.test_agent: TestAgent | None = None
         self.default_agent: ChatAgent | None = None
 
     def create_agent(self, name: str, project_path: str | None = None) -> ChatAgent:
         agent = ChatAgent(project_path)
         self.agents[name] = agent
+
+        if project_path:
+            self.debug_agent = DebugAgent(project_path)
+            self.review_agent = CodeReviewAgent(project_path)
+            self.test_agent = TestAgent(project_path)
+
         if not self.default_agent:
             self.default_agent = agent
         return agent
 
     def get_agent(self, name: str) -> ChatAgent | None:
         return self.agents.get(name)
+
+    def get_debug_agent(self) -> DebugAgent | None:
+        return self.debug_agent
+
+    def get_review_agent(self) -> CodeReviewAgent | None:
+        return self.review_agent
+
+    def get_test_agent(self) -> TestAgent | None:
+        return self.test_agent
 
     def get_default(self) -> ChatAgent | None:
         return self.default_agent
