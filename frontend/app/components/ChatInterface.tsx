@@ -14,7 +14,7 @@ interface FileNode {
   children?: Record<string, FileNode>;
 }
 
-type AgentMode = "chat" | "debug" | "review" | "test" | "sql" | "research" | "project" | "github";
+type AgentMode = "chat" | "debug" | "review" | "test" | "sql" | "research" | "project" | "github" | "devops" | "security" | "docs" | "workflow";
 
 interface DebugResult {
   likely_file: string | null;
@@ -100,6 +100,48 @@ interface GitHubIssueResult {
   similar_issues: number[];
 }
 
+interface DevOpsOutput {
+  dockerfile: string;
+  docker_compose: string;
+  github_actions: string;
+  gitlab_ci: string;
+  env_template: string;
+  kubernetes: Record<string, string>;
+  readme: string;
+}
+
+interface SecurityReport {
+  summary: Record<string, number>;
+  vulnerabilities: any[];
+  sast_findings: any[];
+  secrets: any[];
+}
+
+interface DocsResult {
+  content: string;
+  format: string;
+}
+
+interface WorkflowStepResult {
+  id: string;
+  name: string;
+  status: string;
+  result: any;
+  error: string | null;
+}
+
+interface WorkflowResult {
+  id: string;
+  status: string;
+  steps: WorkflowStepResult[];
+}
+
+interface WorkflowTemplate {
+  name: string;
+  description: string;
+  steps: any[];
+}
+
 export default function ChatInterface() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -126,6 +168,12 @@ export default function ChatInterface() {
   const [githubPR, setGithubPR] = useState("");
   const [githubIssue, setGithubIssue] = useState("");
   const [githubToken, setGithubToken] = useState("");
+  const [devopsUseAI, setDevOpsUseAI] = useState(true);
+  const [securityFile, setSecurityFile] = useState("");
+  const [docsFormat, setDocsFormat] = useState("markdown");
+  const [docsEnhance, setDocsEnhance] = useState(false);
+  const [workflowTemplate, setWorkflowTemplate] = useState("");
+  const [workflowId, setWorkflowId] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -686,6 +734,174 @@ export default function ChatInterface() {
     }
   };
 
+  const handleDevOpsSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isLoading) return;
+
+    setIsLoading(true);
+    addMessage("user", `[DevOps Agent] Generate DevOps configuration (AI: ${devopsUseAI})`);
+
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/devops/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ use_ai: devopsUseAI }),
+      });
+
+      if (!res.ok) throw new Error("DevOps generation failed");
+
+      const data: DevOpsOutput = await res.json();
+      let response = `**DevOps Configuration Generated**\n\n`;
+      response += `**Dockerfile:**\n\`\`\`dockerfile\n${data.dockerfile.substring(0, 500)}...\n\`\`\`\n\n`;
+      response += `**Docker Compose:**\n\`\`\`yaml\n${data.docker_compose.substring(0, 500)}...\n\`\`\`\n\n`;
+      response += `**GitHub Actions:**\n\`\`\`yaml\n${data.github_actions.substring(0, 500)}...\n\`\`\`\n\n`;
+      response += `**GitLab CI:**\n\`\`\`yaml\n${data.gitlab_ci.substring(0, 500)}...\n\`\`\`\n\n`;
+      response += `**.env.example:**\n\`\`\`\n${data.env_template}\n\`\`\`\n\n`;
+      response += `**Kubernetes:** ${Object.keys(data.kubernetes).length} manifests\n`;
+      response += `**README:** ${data.readme.substring(0, 200)}...\n`;
+      addMessage("assistant", response);
+    } catch (e) {
+      addMessage("system", `Error: ${e instanceof Error ? e.message : "Unknown error"}`);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSecuritySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isLoading) return;
+
+    setIsLoading(true);
+    const targetFile = securityFile || "full project";
+    addMessage("user", `[Security Agent] Scan ${targetFile}`);
+    setSecurityFile("");
+
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/security/scan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+
+      if (!res.ok) throw new Error("Security scan failed");
+
+      const data: SecurityReport = await res.json();
+      let response = `**Security Scan Results**\n\n`;
+      response += `**Summary:** ${JSON.stringify(data.summary)}\n\n`;
+      
+      if (data.vulnerabilities.length > 0) {
+        response += `**Vulnerabilities (${data.vulnerabilities.length}):**\n`;
+        data.vulnerabilities.slice(0, 5).forEach((v: any) => {
+          response += `- [${v.severity.toUpperCase()}] ${v.package}@${v.version} - ${v.title}\n`;
+        });
+        response += "\n";
+      }
+      
+      if (data.sast_findings.length > 0) {
+        response += `**SAST Findings (${data.sast_findings.length}):**\n`;
+        data.sast_findings.slice(0, 5).forEach((f: any) => {
+          response += `- [${f.severity.toUpperCase()}] ${f.file}:${f.line} - ${f.message}\n`;
+        });
+        response += "\n";
+      }
+      
+      if (data.secrets.length > 0) {
+        response += `**Secrets Found (${data.secrets.length}):**\n`;
+        data.secrets.slice(0, 5).forEach((s: any) => {
+          response += `- ${s.type} in ${s.file}:${s.line}\n`;
+        });
+      }
+      
+      addMessage("assistant", response);
+    } catch (e) {
+      addMessage("system", `Error: ${e instanceof Error ? e.message : "Unknown error"}`);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDocsSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isLoading) return;
+
+    setIsLoading(true);
+    addMessage("user", `[Docs Agent] Generate documentation (${docsFormat}, enhance: ${docsEnhance})`);
+
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/docs/generate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ format: docsFormat, enhance: docsEnhance }),
+      });
+
+      if (!res.ok) throw new Error("Documentation generation failed");
+
+      const data: DocsResult = await res.json();
+      let response = `**Documentation Generated** (${data.format})\n\n`;
+      response += data.content.substring(0, 3000);
+      if (data.content.length > 3000) response += "\n... (truncated)";
+      addMessage("assistant", response);
+    } catch (e) {
+      addMessage("system", `Error: ${e instanceof Error ? e.message : "Unknown error"}`);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleWorkflowSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isLoading) return;
+
+    setIsLoading(true);
+
+    if (workflowTemplate.trim()) {
+      addMessage("user", `[Workflow Agent] Create workflow from template: ${workflowTemplate}`);
+      setWorkflowTemplate("");
+
+      try {
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/workflow/template/${workflowTemplate}`, {
+          method: "POST",
+        });
+
+        if (!res.ok) throw new Error("Workflow creation failed");
+
+        const data = await res.json();
+        addMessage("assistant", `**Workflow Created**\nID: ${data.id}\nName: ${data.name}\nSteps: ${data.steps}`);
+        setWorkflowId(data.id);
+      } catch (e) {
+        addMessage("system", `Error: ${e instanceof Error ? e.message : "Unknown error"}`);
+      }
+    } else if (workflowId.trim()) {
+      addMessage("user", `[Workflow Agent] Execute workflow: ${workflowId}`);
+
+      try {
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/workflow/execute`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ workflow_id: workflowId }),
+        });
+
+        if (!res.ok) throw new Error("Workflow execution failed");
+
+        const data: WorkflowResult = await res.json();
+        let response = `**Workflow Executed**\nStatus: ${data.status}\n\n`;
+        data.steps.forEach((step: any) => {
+          const icon = step.status === "completed" ? "✅" : step.status === "failed" ? "❌" : "⏳";
+          response += `${icon} ${step.name}: ${step.status}\n`;
+          if (step.error) response += `  Error: ${step.error}\n`;
+        });
+        addMessage("assistant", response);
+        setWorkflowId("");
+      } catch (e) {
+        addMessage("system", `Error: ${e instanceof Error ? e.message : "Unknown error"}`);
+      }
+    } else {
+      addMessage("system", "Enter a template name or workflow ID");
+    }
+
+    setIsLoading(false);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     switch (agentMode) {
       case "chat":
@@ -712,6 +928,18 @@ export default function ChatInterface() {
       case "github":
         handleGithubSubmit(e);
         break;
+      case "devops":
+        handleDevOpsSubmit(e);
+        break;
+      case "security":
+        handleSecuritySubmit(e);
+        break;
+      case "docs":
+        handleDocsSubmit(e);
+        break;
+      case "workflow":
+        handleWorkflowSubmit(e);
+        break;
     }
   };
 
@@ -729,6 +957,10 @@ export default function ChatInterface() {
     research: "🔬 Research",
     project: "📋 Project",
     github: "🐙 GitHub",
+    devops: "🚀 DevOps",
+    security: "🔒 Security",
+    docs: "📚 Docs",
+    workflow: "🔄 Workflow",
   };
 
   const agentPlaceholders: Record<AgentMode, string> = {
@@ -740,6 +972,10 @@ export default function ChatInterface() {
     research: "Research a topic (e.g., 'Compare Next.js vs Nuxt for SaaS')...",
     project: "Enter project name and description to create a plan...",
     github: "Enter GitHub token, or repo + PR/issue number...",
+    devops: "Generate Dockerfile, docker-compose, CI/CD, K8s manifests...",
+    security: "Scan for vulnerabilities, secrets, SAST issues...",
+    docs: "Generate documentation from code...",
+    workflow: "Create and execute multi-agent workflows...",
   };
 
   return (
@@ -804,7 +1040,7 @@ export default function ChatInterface() {
         {/* Agent Mode Selector */}
         <div className="border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3">
           <div className="flex gap-2 overflow-x-auto pb-2">
-            {(["chat", "debug", "review", "test", "sql", "research", "project", "github"] as AgentMode[]).map((mode) => (
+            {(["chat", "debug", "review", "test", "sql", "research", "project", "github", "devops", "security", "docs", "workflow"] as AgentMode[]).map((mode) => (
               <button
                 key={mode}
                 onClick={() => setAgentMode(mode)}
@@ -1132,6 +1368,152 @@ export default function ChatInterface() {
                   className="px-6 py-2 bg-gray-800 text-white rounded-lg hover:bg-gray-700 disabled:opacity-50"
                 >
                   {githubToken ? "Save Token" : githubPR ? "Analyze PR" : "Triage Issue"}
+                </button>
+                {isLoading && (
+                  <button
+                    type="button"
+                    onClick={stopGeneration}
+                    className="px-6 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
+                  >
+                    Stop
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {agentMode === "devops" && (
+            <div className="space-y-2">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={devopsUseAI}
+                  onChange={(e) => setDevOpsUseAI(e.target.checked)}
+                  className="w-4 h-4"
+                  disabled={isLoading}
+                />
+                <span className="text-sm">Use AI for generation (vs templates)</span>
+              </label>
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="px-6 py-2 bg-teal-600 text-white rounded-lg hover:bg-teal-700 disabled:opacity-50"
+                >
+                  Generate DevOps
+                </button>
+                {isLoading && (
+                  <button
+                    type="button"
+                    onClick={stopGeneration}
+                    className="px-6 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
+                  >
+                    Stop
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {agentMode === "security" && (
+            <div className="space-y-2">
+              <input
+                type="text"
+                value={securityFile}
+                onChange={(e) => setSecurityFile(e.target.value)}
+                placeholder="File to scan (optional, leave empty for full project)"
+                className="w-full px-4 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                disabled={isLoading}
+              />
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="px-6 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 disabled:opacity-50"
+                >
+                  Scan Security
+                </button>
+                {isLoading && (
+                  <button
+                    type="button"
+                    onClick={stopGeneration}
+                    className="px-6 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
+                  >
+                    Stop
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {agentMode === "docs" && (
+            <div className="space-y-2">
+              <select
+                value={docsFormat}
+                onChange={(e) => setDocsFormat(e.target.value)}
+                className="w-full px-4 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                disabled={isLoading}
+              >
+                <option value="markdown">Markdown</option>
+                <option value="html">HTML</option>
+                <option value="json">JSON</option>
+              </select>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={docsEnhance}
+                  onChange={(e) => setDocsEnhance(e.target.checked)}
+                  className="w-4 h-4"
+                  disabled={isLoading}
+                />
+                <span className="text-sm">Enhance with AI</span>
+              </label>
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="px-6 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  Generate Docs
+                </button>
+                {isLoading && (
+                  <button
+                    type="button"
+                    onClick={stopGeneration}
+                    className="px-6 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
+                  >
+                    Stop
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {agentMode === "workflow" && (
+            <div className="space-y-2">
+              <input
+                type="text"
+                value={workflowTemplate}
+                onChange={(e) => setWorkflowTemplate(e.target.value)}
+                placeholder="Template: code_review_pipeline, feature_development, bug_fix_workflow, project_setup_workflow, database_migration_workflow, refactoring_workflow"
+                className="w-full px-4 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                disabled={isLoading}
+              />
+              <input
+                type="text"
+                value={workflowId}
+                onChange={(e) => setWorkflowId(e.target.value)}
+                placeholder="Or enter Workflow ID to execute"
+                className="w-full px-4 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                disabled={isLoading}
+              />
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="px-6 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:opacity-50"
+                >
+                  {workflowTemplate ? "Create from Template" : "Execute Workflow"}
                 </button>
                 {isLoading && (
                   <button

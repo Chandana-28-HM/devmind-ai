@@ -9,6 +9,10 @@ from app.agents.sql_agent import SQLAgent, SQLResult
 from app.agents.research_agent import ResearchAgent, ResearchResult
 from app.agents.project_agent import ProjectManagerAgent, ProjectPlan, Task, TaskStatus, TaskPriority, TaskType
 from app.agents.github_agent import GitHubAgent, PRReview, IssueTriage
+from app.agents.devops_agent import DevOpsAgent, DevOpsOutput
+from app.agents.security_agent import SecurityScanner, SecurityReport, Vulnerability, SASTFinding, SecretFinding
+from app.agents.docs_agent import DocumentationGenerator, ProjectDocumentation
+from app.agents.workflow_agent import WorkflowAgent, Workflow, WorkflowStep, WorkflowStatus, StepStatus, WorkflowTemplates
 from app.ai.providers import LLMMessage
 
 
@@ -198,6 +202,34 @@ def get_github_agent() -> GitHubAgent:
     agent = agent_router.get_github_agent()
     if not agent:
         raise HTTPException(status_code=400, detail="GitHub agent not initialized.")
+    return agent
+
+
+def get_devops_agent() -> DevOpsAgent:
+    agent = agent_router.get_devops_agent()
+    if not agent:
+        raise HTTPException(status_code=400, detail="DevOps agent not initialized.")
+    return agent
+
+
+def get_security_agent() -> SecurityScanner:
+    agent = agent_router.get_security_agent()
+    if not agent:
+        raise HTTPException(status_code=400, detail="Security agent not initialized.")
+    return agent
+
+
+def get_docs_agent() -> DocumentationGenerator:
+    agent = agent_router.get_docs_agent()
+    if not agent:
+        raise HTTPException(status_code=400, detail="Documentation agent not initialized.")
+    return agent
+
+
+def get_workflow_agent() -> WorkflowAgent:
+    agent = agent_router.get_workflow_agent()
+    if not agent:
+        raise HTTPException(status_code=400, detail="Workflow agent not initialized.")
     return agent
 
 
@@ -648,5 +680,303 @@ async def generate_pr_description(request: PRAnalyzeRequest, agent: GitHubAgent 
     try:
         description = await agent.generate_pr_description(request.repo, request.pr_number)
         return {"description": description}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# DevOps Agent Endpoints
+class DevOpsGenerateRequest(BaseModel):
+    use_ai: bool = True
+
+@api_router.post("/devops/generate")
+async def generate_devops(request: DevOpsGenerateRequest, agent: DevOpsAgent = Depends(get_devops_agent)):
+    try:
+        output = await agent.generate_devops(use_ai=request.use_ai)
+        return {
+            "dockerfile": output.dockerfile,
+            "docker_compose": output.docker_compose,
+            "github_actions": output.github_actions,
+            "gitlab_ci": output.gitlab_ci,
+            "env_template": output.env_template,
+            "kubernetes": output.kubernetes,
+            "readme": output.readme,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.post("/devops/save")
+async def save_devops(request: DevOpsGenerateRequest, agent: DevOpsAgent = Depends(get_devops_agent)):
+    try:
+        files = agent.save_outputs()
+        return {"files": files}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.get("/devops/analyze")
+def analyze_devops(agent: DevOpsAgent = Depends(get_devops_agent)):
+    try:
+        analysis = agent.analyze_project()
+        return {
+            "project_type": analysis.project_type,
+            "framework": analysis.framework,
+            "port": analysis.port,
+            "database": analysis.database,
+            "build_tool": analysis.build_tool,
+            "dependencies": analysis.dependencies,
+            "services": analysis.services,
+            "env_vars": analysis.env_vars,
+            "has_dockerfile": analysis.has_dockerfile,
+            "has_docker_compose": analysis.has_docker_compose,
+            "has_ci_cd": analysis.has_ci_cd,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# Security Agent Endpoints
+@api_router.post("/security/scan")
+def security_scan(agent: SecurityScanner = Depends(get_security_agent)):
+    try:
+        report = agent.generate_report()
+        return {
+            "summary": report.summary,
+            "vulnerabilities": [
+                {
+                    "id": v.id,
+                    "title": v.title,
+                    "severity": v.severity,
+                    "package": v.package,
+                    "version": v.version,
+                    "fixed_version": v.fixed_version,
+                    "description": v.description,
+                    "cve": v.cve,
+                }
+                for v in report.vulnerabilities
+            ],
+            "sast_findings": [
+                {
+                    "file": f.file,
+                    "line": f.line,
+                    "rule_id": f.rule_id,
+                    "severity": f.severity,
+                    "message": f.message,
+                    "code": f.code,
+                    "category": f.category,
+                }
+                for f in report.sast_findings
+            ],
+            "secrets": [
+                {
+                    "file": s.file,
+                    "line": s.line,
+                    "type": s.type,
+                    "value": s.value,
+                    "entropy": s.entropy,
+                }
+                for s in report.secrets
+            ],
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.post("/security/dependencies")
+def scan_dependencies(agent: SecurityScanner = Depends(get_security_agent)):
+    try:
+        vulns = agent.scan_dependencies()
+        return {"vulnerabilities": [
+            {"id": v.id, "title": v.title, "severity": v.severity, "package": v.package, "version": v.version, "fixed_version": v.fixed_version, "description": v.description, "cve": v.cve}
+            for v in vulns
+        ]}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.post("/security/sast")
+def scan_sast(agent: SecurityScanner = Depends(get_security_agent)):
+    try:
+        findings = agent.scan_sast()
+        return {"findings": [
+            {"file": f.file, "line": f.line, "rule_id": f.rule_id, "severity": f.severity, "message": f.message, "code": f.code, "category": f.category}
+            for f in findings
+        ]}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.post("/security/secrets")
+def scan_secrets(agent: SecurityScanner = Depends(get_security_agent)):
+    try:
+        secrets = agent.scan_secrets()
+        return {"secrets": [
+            {"file": s.file, "line": s.line, "type": s.type, "value": s.value, "entropy": s.entropy}
+            for s in secrets
+        ]}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.post("/security/ai-review")
+async def ai_security_review(request: ReviewRequest, agent: SecurityScanner = Depends(get_security_agent)):
+    try:
+        if not request.file_path:
+            raise HTTPException(status_code=400, detail="File path required")
+        
+        if not agent.chat_agent or not agent.chat_agent.project_context:
+            raise HTTPException(status_code=400, detail="No project loaded")
+        
+        content = agent.chat_agent.project_context.get_file(request.file_path)
+        if not content:
+            raise HTTPException(status_code=404, detail="File not found")
+        
+        findings = await agent.ai_security_review(request.file_path, content)
+        return {"findings": [
+            {"file": f.file, "line": f.line, "rule_id": f.rule_id, "severity": f.severity, "message": f.message, "code": f.code, "category": f.category}
+            for f in findings
+        ]}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# Documentation Agent Endpoints
+class DocsGenerateRequest(BaseModel):
+    format: str = "markdown"
+    enhance: bool = False
+
+@api_router.post("/docs/generate")
+async def generate_docs(request: DocsGenerateRequest, agent: DocumentationGenerator = Depends(get_docs_agent)):
+    try:
+        docs = agent._analyze_project()
+        if request.enhance:
+            docs = await agent.ai_enhance_docs(docs)
+        content = agent.generate(request.format)
+        return {"content": content, "format": request.format}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.post("/docs/save")
+async def save_docs(request: DocsGenerateRequest, agent: DocumentationGenerator = Depends(get_docs_agent)):
+    try:
+        files = agent.save(format=request.format)
+        return {"files": files}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.get("/docs/analyze")
+def analyze_docs(agent: DocumentationGenerator = Depends(get_docs_agent)):
+    try:
+        docs = agent._analyze_project()
+        return {
+            "modules": docs.modules,
+            "api_endpoints": len(docs.api_docs),
+            "code_items": len(docs.code_docs),
+            "dependencies": list(docs.dependencies.keys()),
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# Workflow Agent Endpoints
+class WorkflowCreateRequest(BaseModel):
+    name: str
+    description: str
+    steps: list[dict]
+
+class WorkflowExecuteRequest(BaseModel):
+    workflow_id: str
+
+@api_router.post("/workflow/create")
+def create_workflow(request: WorkflowCreateRequest, agent: WorkflowAgent = Depends(get_workflow_agent)):
+    try:
+        workflow = agent.create_workflow(request.name, request.description, request.steps)
+        return {"id": workflow.id, "name": workflow.name, "description": workflow.description, "steps": len(workflow.steps)}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.post("/workflow/execute")
+async def execute_workflow(request: WorkflowExecuteRequest, agent: WorkflowAgent = Depends(get_workflow_agent)):
+    try:
+        workflow = await agent.execute_workflow(request.workflow_id)
+        return {
+            "id": workflow.id,
+            "status": workflow.status.value,
+            "started_at": workflow.started_at.isoformat() if workflow.started_at else None,
+            "completed_at": workflow.completed_at.isoformat() if workflow.completed_at else None,
+            "steps": [
+                {
+                    "id": s.id,
+                    "name": s.name,
+                    "status": s.status.value,
+                    "result": s.result,
+                    "error": s.error,
+                }
+                for s in workflow.steps
+            ],
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.get("/workflow/{workflow_id}")
+def get_workflow(workflow_id: str, agent: WorkflowAgent = Depends(get_workflow_agent)):
+    try:
+        workflow = agent.get_workflow(workflow_id)
+        if not workflow:
+            raise HTTPException(status_code=404, detail="Workflow not found")
+        return {
+            "id": workflow.id,
+            "name": workflow.name,
+            "description": workflow.description,
+            "status": workflow.status.value,
+            "steps": [
+                {
+                    "id": s.id,
+                    "name": s.name,
+                    "agent": s.agent,
+                    "action": s.action,
+                    "status": s.status.value,
+                    "result": s.result,
+                    "error": s.error,
+                }
+                for s in workflow.steps
+            ],
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@api_router.get("/workflow/templates")
+def list_workflow_templates():
+    return {
+        "code_review_pipeline": WorkflowTemplates.code_review_pipeline(),
+        "feature_development": WorkflowTemplates.feature_development(),
+        "bug_fix_workflow": WorkflowTemplates.bug_fix_workflow(),
+        "project_setup_workflow": WorkflowTemplates.project_setup_workflow(),
+        "database_migration_workflow": WorkflowTemplates.database_migration_workflow(),
+        "refactoring_workflow": WorkflowTemplates.refactoring_workflow(),
+    }
+
+
+@api_router.post("/workflow/template/{template_name}")
+def create_from_template(template_name: str, agent: WorkflowAgent = Depends(get_workflow_agent)):
+    try:
+        templates = {
+            "code_review_pipeline": WorkflowTemplates.code_review_pipeline,
+            "feature_development": WorkflowTemplates.feature_development,
+            "bug_fix_workflow": WorkflowTemplates.bug_fix_workflow,
+            "project_setup_workflow": WorkflowTemplates.project_setup_workflow,
+            "database_migration_workflow": WorkflowTemplates.database_migration_workflow,
+            "refactoring_workflow": WorkflowTemplates.refactoring_workflow,
+        }
+        if template_name not in templates:
+            raise HTTPException(status_code=404, detail="Template not found")
+        template = templates[template_name]()
+        workflow = agent.create_workflow(template["name"], template["description"], template["steps"])
+        return {"id": workflow.id, "name": workflow.name, "steps": len(workflow.steps)}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

@@ -13,6 +13,10 @@ if TYPE_CHECKING:
     from app.agents.research_agent import ResearchAgent
     from app.agents.project_agent import ProjectManagerAgent
     from app.agents.github_agent import GitHubAgent
+    from app.agents.devops_agent import DevOpsAgent
+    from app.agents.security_agent import SecurityScanner
+    from app.agents.docs_agent import DocumentationGenerator
+    from app.agents.workflow_agent import WorkflowAgent
 
 
 class ProjectContext:
@@ -170,6 +174,10 @@ class AgentRouter:
         self.research_agent = None
         self.project_agent = None
         self.github_agent = None
+        self.devops_agent = None
+        self.security_agent = None
+        self.docs_agent = None
+        self.workflow_agent = None
         self.default_agent: ChatAgent | None = None
 
     def create_agent(self, name: str, project_path: str | None = None) -> ChatAgent:
@@ -180,6 +188,10 @@ class AgentRouter:
         from app.agents.research_agent import ResearchAgent
         from app.agents.project_agent import ProjectManagerAgent
         from app.agents.github_agent import GitHubAgent
+        from app.agents.devops_agent import DevOpsAgent
+        from app.agents.security_agent import SecurityScanner
+        from app.agents.docs_agent import DocumentationGenerator
+        from app.agents.workflow_agent import WorkflowAgent
 
         agent = ChatAgent(project_path)
         self.agents[name] = agent
@@ -189,12 +201,19 @@ class AgentRouter:
             self.review_agent = CodeReviewAgent(project_path)
             self.test_agent = TestAgent(project_path)
             self.sql_agent = SQLAgent(project_path)
+            self.devops_agent = DevOpsAgent(project_path)
+            self.security_agent = SecurityScanner(project_path)
+            self.docs_agent = DocumentationGenerator(project_path)
         else:
             self.sql_agent = SQLAgent()
+            self.devops_agent = DevOpsAgent()
+            self.security_agent = SecurityScanner()
+            self.docs_agent = DocumentationGenerator()
         
         self.research_agent = ResearchAgent()
         self.project_agent = ProjectManagerAgent()
         self.github_agent = GitHubAgent()
+        self.workflow_agent = WorkflowAgent()
 
         if not self.default_agent:
             self.default_agent = agent
@@ -223,6 +242,21 @@ class AgentRouter:
 
     def get_github_agent(self):
         return self.github_agent
+
+    def get_devops_agent(self):
+        return self.devops_agent
+
+    def get_security_agent(self):
+        return self.security_agent
+
+    def get_docs_agent(self):
+        return self.docs_agent
+
+    def get_workflow_agent(self):
+        return self.workflow_agent
+
+    def get_default(self) -> ChatAgent | None:
+        return self.default_agent
 
     def get_default(self) -> ChatAgent | None:
         return self.default_agent
