@@ -1,11 +1,22 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+
+from app.ai.brain import brain
+from app.api.routes import api_router
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    brain.initialize()
+    yield
+
 
 app = FastAPI(
     title="DevMind AI",
     description="AI-powered software engineering platform",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
@@ -18,6 +29,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(api_router, prefix="/api")
 
 
 @app.get("/")
@@ -32,17 +45,4 @@ def root():
 def health():
     return {
         "status": "healthy",
-    }
-
-    from pydantic import BaseModel
-
-
-class ChatRequest(BaseModel):
-    message: str
-
-
-@app.post("/api/chat")
-def chat(request: ChatRequest):
-    return {
-        "message": f"DevMind received: {request.message}"
     }

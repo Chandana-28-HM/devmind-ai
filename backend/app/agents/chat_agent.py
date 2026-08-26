@@ -1,0 +1,173 @@
+import os
+from pathlib import Path
+from typing import Any
+
+from app.ai.brain import brain
+from app.ai.providers import LLMMessage
+
+
+class ProjectContext:
+    def __init__(self, project_path: str):
+        self.project_path = Path(project_path).resolve()
+        self._file_index: dict[str, str] = {}
+        self._indexed = False
+
+    def scan(self, max_files: int = 100, max_size: int = 50000) -> dict[str, str]:
+        if self._indexed:
+            return self._file_index
+
+        extensions = {
+            ".py", ".js", ".ts", ".jsx", ".tsx", ".json", ".yaml", ".yml",
+            ".md", ".txt", ".toml", ".ini", ".cfg", ".env", ".sql",
+            ".html", ".css", ".scss", ".vue", ".svelte", ".rs", ".go",
+            ".java", ".kt", ".rb", ".php", ".cs", ".cpp", ".c", ".h",
+        }
+
+        ignore_dirs = {
+            "__pycache__", ".git", "node_modules", ".venv", "venv", "env",
+            "dist", "build", ".next", ".turbo", "target", ".idea", ".vscode",
+        }
+
+        count = 0
+        for file_path in self.project_path.rglob("*"):
+            if count >= max_files:
+                break
+
+            if not file_path.is_file():
+                continue
+
+            if any(part in ignore_dirs for part in file_path.parts):
+                continue
+
+            if file_path.suffix not in extensions:
+                continue
+
+            try:
+                if file_path.stat().st_size > max_size:
+                    continue
+
+                content = file_path.read_text(encoding="utf-8", errors="ignore")
+                rel_path = file_path.relative_to(self.project_path).as_posix()
+                self._file_index[rel_path] = content
+                count += 1
+            except Exception:
+                continue
+
+        self._indexed = True
+        return self._file_index
+
+    def get_file(self, path: str) -> str | None:
+        return self._file_index.get(path)
+
+    def get_file_list(self) -> list[str]:
+        return list(self._file_index.keys())
+
+    def get_context_summary(self) -> str:
+        if not self._file_index:
+            return "No files indexed."
+
+        files = self.get_file_list()
+        summary = f"Project: {self.project_path.name}\n"
+        summary += f"Files indexed: {len(files)}\n\n"
+        summary += "File structure:\n"
+        for f in sorted(files):
+            summary += f"  {f}\n"
+        return summary
+
+
+class ChatAgent:
+    def __init__(self, project_path: str | None = None):
+        self.project_context = ProjectContext(project_path) if project_path else None
+        self.conversation_history: list[LLMMessage] = []
+        self._system_prompt = self._get_system_prompt()
+
+    def _get_system_prompt(self) -> str:
+        base_prompt = """You are DevMind AI, an AI Software Engineering Agent.
+You help developers understand, write, debug, and maintain code.
+
+Your capabilities:
+- Explain code and architecture
+- Generate and modify code
+- Find bugs and suggest fixes
+- Refactor and optimize code
+- Write tests
+- Research technical topics
+- Plan projects and tasks
+
+When working with a project:
+1. First understand the project structure and relevant files
+2. Provide accurate, actionable answers
+3. Reference specific files and line numbers when possible
+4. Be concise but thorough"""
+        
+        if self.project_context:
+            base_prompt += f"\n\nCurrent project context:\n{self.project_context.get_context_summary()}"
+        
+        return base_prompt
+
+    def set_project(self, project_path: str) -> None:
+        self.project_context = ProjectContext(project_path)
+        self._system_prompt = self._get_system_prompt()
+
+    def scan_project(self) -> dict[str, str]:
+        if not self.project_context:
+            raise ValueError("No project set")
+        return self.project_context.scan()
+
+    def get_project_summary(self) -> str:
+        if not self.project_context:
+            return "No project loaded"
+        return self.project_context.get_context_summary()
+
+    async def chat(
+        self,
+        message: str,
+        provider: str | None = None,
+        model: str | None = None,
+        temperature: float = 0.7,
+        stream: bool = False,
+    ) -> Any:
+        self.conversation_history.append(LLMMessage(role="user", content=message))
+
+        messages = [LLMMessage(role="system", content=self._system_prompt)]
+        messages.extend(self.conversation_history[-20:])
+
+        response = await brain.chat(
+            messages=messages,
+            provider=provider,
+            model=model,
+            temperature=temperature,
+            stream=stream,
+        )
+
+        if not stream:
+            self.conversation_history.append(
+                LLMMessage(role="assistant", content=response.content)
+            )
+
+        return response
+
+    def clear_history(self) -> None:
+        self.conversation_history.clear()
+
+
+class AgentRouter:
+    def __init__(self):
+        self.agents: dict[str, ChatAgent] = {}
+        self.default_agent: ChatAgent | None = None
+
+    def create_agent(self, name: str, project_path: str | None = None) -> ChatAgent:
+        agent = ChatAgent(project_path)
+        self.agents[name] = agent
+        if not self.default_agent:
+            self.default_agent = agent
+        return agent
+
+    def get_agent(self, name: str) -> ChatAgent | None:
+        return self.agents.get(name)
+
+    def get_default(self) -> ChatAgent | None:
+        return self.default_agent
+
+
+router = AgentRouter()
