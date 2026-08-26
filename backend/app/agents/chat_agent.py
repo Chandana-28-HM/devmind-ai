@@ -1,4 +1,5 @@
 import os
+import asyncio
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
@@ -69,6 +70,13 @@ class ProjectContext:
         self._indexed = True
         return self._file_index
 
+    async def async_scan(self, max_files: int = 100, max_size: int = 50000) -> dict[str, str]:
+        import logging
+        logging.info("async_scan starting")
+        result = await asyncio.to_thread(self.scan, max_files, max_size)
+        logging.info(f"async_scan completed: {len(result)} files")
+        return result
+
     def get_file(self, path: str) -> str | None:
         return self._file_index.get(path)
 
@@ -126,6 +134,15 @@ When working with a project:
         if not self.project_context:
             raise ValueError("No project set")
         return self.project_context.scan()
+
+    async def async_scan_project(self) -> dict[str, str]:
+        import logging
+        logging.info("async_scan_project called")
+        if not self.project_context:
+            raise ValueError("No project set")
+        result = await self.project_context.async_scan()
+        logging.info(f"async_scan_project completed: {len(result)} files")
+        return result
 
     def get_project_summary(self) -> str:
         if not self.project_context:

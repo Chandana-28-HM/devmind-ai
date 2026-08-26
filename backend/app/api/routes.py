@@ -277,10 +277,10 @@ async def chat_stream(request: ChatRequest, agent: ChatAgent = Depends(get_defau
 
 
 @api_router.post("/project", response_model=ProjectResponse)
-def load_project(request: ProjectRequest, agent: ChatAgent = Depends(get_default_agent)):
+async def load_project(request: ProjectRequest, agent: ChatAgent = Depends(get_default_agent)):
     try:
         agent.set_project(request.path)
-        files = agent.scan_project()
+        files = await agent.async_scan_project()
         return ProjectResponse(
             summary=agent.get_project_summary(),
             files=list(files.keys()),
@@ -300,10 +300,10 @@ def get_project(agent: ChatAgent = Depends(get_default_agent)):
 
 
 @api_router.post("/project/scan")
-def scan_project(agent: ChatAgent = Depends(get_default_agent)):
+async def scan_project(agent: ChatAgent = Depends(get_default_agent)):
     if not agent.project_context:
         raise HTTPException(status_code=400, detail="No project loaded")
-    files = agent.scan_project()
+    files = await agent.async_scan_project()
     return {"files": list(files.keys()), "count": len(files)}
 
 
@@ -318,9 +318,13 @@ def get_file(file_path: str, agent: ChatAgent = Depends(get_default_agent)):
 
 
 @api_router.post("/agent")
-def create_agent(request: ProjectRequest):
+async def create_agent(request: ProjectRequest):
+    import logging
+    logging.info(f"Creating agent for path: {request.path}")
     agent = agent_router.create_agent("default", request.path)
-    files = agent.scan_project()
+    logging.info("Agent created, starting scan...")
+    files = await agent.async_scan_project()
+    logging.info(f"Scan complete: {len(files)} files")
     return {
         "name": "default",
         "summary": agent.get_project_summary(),
