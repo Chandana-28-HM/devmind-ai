@@ -14,7 +14,7 @@ interface FileNode {
   children?: Record<string, FileNode>;
 }
 
-type AgentMode = "chat" | "debug" | "review" | "test";
+type AgentMode = "chat" | "debug" | "review" | "test" | "sql" | "research" | "project" | "github";
 
 interface DebugResult {
   likely_file: string | null;
@@ -37,6 +37,69 @@ interface TestResult {
   tests: Array<{ name: string; code: string; type: string }>;
 }
 
+interface SQLResult {
+  sql: string;
+  explanation: string;
+  columns: string[];
+  rows: any[];
+  row_count: number;
+  execution_time_ms: number;
+  error: string | null;
+}
+
+interface ResearchResult {
+  query: string;
+  summary: string;
+  sources: Array<{ title: string; url: string; snippet: string; source: string }>;
+  key_points: string[];
+  recommendation: string | null;
+  timestamp: string;
+}
+
+interface ProjectPlanResult {
+  name: string;
+  description: string;
+  estimated_total_hours: number;
+  epics: any[];
+}
+
+interface TaskProgressResult {
+  project: string;
+  progress: number;
+  total_tasks: number;
+  completed: number;
+  in_progress: number;
+  todo: number;
+  blocked: number;
+  by_type: Record<string, number>;
+  by_priority: Record<string, number>;
+  estimated_hours: number;
+  epics: any[];
+}
+
+interface GitHubPRResult {
+  pr_number: number;
+  repo: string;
+  summary: string;
+  issues: any[];
+  suggestions: string[];
+  risk_level: string;
+  files_reviewed: number;
+  lines_changed: number;
+}
+
+interface GitHubIssueResult {
+  issue_number: number;
+  repo: string;
+  title: string;
+  labels: string[];
+  priority: string;
+  category: string;
+  suggested_assignee: string | null;
+  estimated_effort: string;
+  similar_issues: number[];
+}
+
 export default function ChatInterface() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -54,6 +117,15 @@ export default function ChatInterface() {
   const [reviewFile, setReviewFile] = useState("");
   const [testFile, setTestFile] = useState("");
   const [testType, setTestType] = useState("unit");
+  const [sqlQuestion, setSqlQuestion] = useState("");
+  const [researchQuery, setResearchQuery] = useState("");
+  const [researchDepth, setResearchDepth] = useState("standard");
+  const [projectName, setProjectName] = useState("");
+  const [projectDesc, setProjectDesc] = useState("");
+  const [githubRepo, setGithubRepo] = useState("");
+  const [githubPR, setGithubPR] = useState("");
+  const [githubIssue, setGithubIssue] = useState("");
+  const [githubToken, setGithubToken] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -391,6 +463,229 @@ export default function ChatInterface() {
     }
   };
 
+  const handleSqlSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sqlQuestion.trim() || isLoading) return;
+
+    const question = sqlQuestion;
+    addMessage("user", `[SQL Agent] ${question}`);
+    setSqlQuestion("");
+    setIsLoading(true);
+
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/sql/query`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question: question,
+          use_ai: true,
+        }),
+      });
+
+      if (!res.ok) throw new Error("SQL query failed");
+
+      const data: SQLResult = await res.json();
+      let response = `**SQL Query Result**\n`;
+      response += `**Question:** ${question}\n\n`;
+      response += `**Generated SQL:**\n\`\`\`sql\n${data.sql}\n\`\`\`\n\n`;
+      response += `**Explanation:** ${data.explanation}\n\n`;
+      if (data.error) {
+        response += `**Error:** ${data.error}\n`;
+      } else {
+        response += `**Results:** ${data.row_count} rows (${data.execution_time_ms.toFixed(0)}ms)\n`;
+        if (data.columns.length > 0) {
+          response += `**Columns:** ${data.columns.join(", ")}\n\n`;
+          response += `| ${data.columns.join(" | ")} |\n`;
+          response += `| ${data.columns.map(() => "---").join(" | ")} |\n`;
+          data.rows.slice(0, 20).forEach((row: any) => {
+            response += `| ${data.columns.map((c: string) => row[c] ?? "").join(" | ")} |\n`;
+          });
+          if (data.rows.length > 20) {
+            response += `\n... and ${data.rows.length - 20} more rows\n`;
+          }
+        }
+      }
+      addMessage("assistant", response);
+    } catch (e) {
+      addMessage("system", `Error: ${e instanceof Error ? e.message : "Unknown error"}`);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleResearchSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!researchQuery.trim() || isLoading) return;
+
+    const query = researchQuery;
+    addMessage("user", `[Research Agent] ${query}`);
+    setResearchQuery("");
+    setIsLoading(true);
+
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/research`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: query,
+          max_sources: 5,
+          depth: researchDepth,
+        }),
+      });
+
+      if (!res.ok) throw new Error("Research failed");
+
+      const data: ResearchResult = await res.json();
+      let response = `**Research Results**\n`;
+      response += `**Query:** ${data.query}\n\n`;
+      response += `**Summary:** ${data.summary}\n\n`;
+      if (data.key_points.length > 0) {
+        response += `**Key Points:**\n`;
+        data.key_points.forEach((point: string) => {
+          response += `- ${point}\n`;
+        });
+        response += "\n";
+      }
+      if (data.recommendation) {
+        response += `**Recommendation:** ${data.recommendation}\n\n`;
+      }
+      if (data.sources.length > 0) {
+        response += `**Sources:**\n`;
+        data.sources.forEach((src: any) => {
+          response += `- [${src.title}](${src.url}) - ${src.snippet.substring(0, 100)}...\n`;
+        });
+      }
+      addMessage("assistant", response);
+    } catch (e) {
+      addMessage("system", `Error: ${e instanceof Error ? e.message : "Unknown error"}`);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleProjectSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!projectName.trim() || !projectDesc.trim() || isLoading) return;
+
+    const name = projectName;
+    const desc = projectDesc;
+    addMessage("user", `[Project Manager] Create plan: ${name}`);
+    setProjectName("");
+    setProjectDesc("");
+    setIsLoading(true);
+
+    try {
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/project/plan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: name,
+          description: desc,
+          use_ai: true,
+        }),
+      });
+
+      if (!res.ok) throw new Error("Project plan creation failed");
+
+      const data: ProjectPlanResult = await res.json();
+      let response = `**Project Plan: ${data.name}**\n`;
+      response += `**Description:** ${data.description}\n`;
+      response += `**Estimated Total Hours:** ${data.estimated_total_hours}\n\n`;
+      data.epics.forEach((epic: any) => {
+        response += `## Epic: ${epic.title}\n`;
+        if (epic.description) response += `${epic.description}\n\n`;
+        epic.tasks.forEach((task: any) => {
+          response += `- [${task.priority.toUpperCase()}] ${task.title} (${task.type}) - ${task.estimated_hours || 0}h\n`;
+          task.subtasks.forEach((sub: any) => {
+            response += `  - ${sub.title} (${sub.estimated_hours || 0}h)\n`;
+          });
+        });
+        response += "\n";
+      });
+      addMessage("assistant", response);
+    } catch (e) {
+      addMessage("system", `Error: ${e instanceof Error ? e.message : "Unknown error"}`);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleGithubSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isLoading) return;
+
+    setIsLoading(true);
+
+    try {
+      if (githubToken.trim()) {
+        await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/github/token`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: githubToken }),
+        });
+        setGithubToken("");
+        addMessage("system", "GitHub token saved");
+      } else if (githubRepo.trim() && githubPR.trim()) {
+        const repo = githubRepo;
+        const pr = parseInt(githubPR);
+        addMessage("user", `[GitHub Agent] Analyze PR #${pr} in ${repo}`);
+        setGithubPR("");
+
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/github/pr/analyze`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ repo, pr_number: pr }),
+        });
+
+        if (!res.ok) throw new Error("PR analysis failed");
+
+        const data: GitHubPRResult = await res.json();
+        let response = `**PR Analysis: #${data.pr_number} in ${data.repo}**\n`;
+        response += `**Risk Level:** ${data.risk_level.toUpperCase()}\n`;
+        response += `**Files Reviewed:** ${data.files_reviewed} | **Lines Changed:** ${data.lines_changed}\n\n`;
+        response += `**Summary:** ${data.summary}\n\n`;
+        if (data.issues.length > 0) {
+          response += `**Issues Found:**\n`;
+          data.issues.slice(0, 10).forEach((issue: any) => {
+            response += `- [${issue.severity.toUpperCase()}] ${issue.file}:${issue.line} - ${issue.message}\n  Fix: ${issue.suggestion}\n`;
+          });
+        }
+        if (data.suggestions.length > 0) {
+          response += `\n**Suggestions:**\n`;
+          data.suggestions.forEach((s: string) => response += `- ${s}\n`);
+        }
+        addMessage("assistant", response);
+      } else if (githubRepo.trim() && githubIssue.trim()) {
+        const repo = githubRepo;
+        const issue = parseInt(githubIssue);
+        addMessage("user", `[GitHub Agent] Triage issue #${issue} in ${repo}`);
+        setGithubIssue("");
+
+        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/github/issue/triage`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ repo, issue_number: issue }),
+        });
+
+        if (!res.ok) throw new Error("Issue triage failed");
+
+        const data: GitHubIssueResult = await res.json();
+        let response = `**Issue Triage: #${data.issue_number} in ${data.repo}**\n`;
+        response += `**Title:** ${data.title}\n`;
+        response += `**Priority:** ${data.priority.toUpperCase()} | **Category:** ${data.category} | **Effort:** ${data.estimated_effort}\n`;
+        if (data.suggested_assignee) response += `**Suggested Assignee:** ${data.suggested_assignee}\n`;
+        if (data.labels.length > 0) response += `**Labels:** ${data.labels.join(", ")}\n`;
+        addMessage("assistant", response);
+      } else {
+        addMessage("system", "Enter GitHub token, or repo + PR number, or repo + issue number");
+      }
+    } catch (e) {
+      addMessage("system", `Error: ${e instanceof Error ? e.message : "Unknown error"}`);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     switch (agentMode) {
       case "chat":
@@ -405,6 +700,18 @@ export default function ChatInterface() {
       case "test":
         handleTestSubmit(e);
         break;
+      case "sql":
+        handleSqlSubmit(e);
+        break;
+      case "research":
+        handleResearchSubmit(e);
+        break;
+      case "project":
+        handleProjectSubmit(e);
+        break;
+      case "github":
+        handleGithubSubmit(e);
+        break;
     }
   };
 
@@ -418,6 +725,10 @@ export default function ChatInterface() {
     debug: "🐛 Debug",
     review: "🔍 Review",
     test: "🧪 Test",
+    sql: "🗄️ SQL",
+    research: "🔬 Research",
+    project: "📋 Project",
+    github: "🐙 GitHub",
   };
 
   const agentPlaceholders: Record<AgentMode, string> = {
@@ -425,6 +736,10 @@ export default function ChatInterface() {
     debug: "Paste error message here...",
     review: "Enter file path to review (or leave empty for full project)...",
     test: "Enter file path to generate tests for...",
+    sql: "Ask a question about your data (e.g., 'Show top 10 users by orders')...",
+    research: "Research a topic (e.g., 'Compare Next.js vs Nuxt for SaaS')...",
+    project: "Enter project name and description to create a plan...",
+    github: "Enter GitHub token, or repo + PR/issue number...",
   };
 
   return (
@@ -489,7 +804,7 @@ export default function ChatInterface() {
         {/* Agent Mode Selector */}
         <div className="border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3">
           <div className="flex gap-2 overflow-x-auto pb-2">
-            {(["chat", "debug", "review", "test"] as AgentMode[]).map((mode) => (
+            {(["chat", "debug", "review", "test", "sql", "research", "project", "github"] as AgentMode[]).map((mode) => (
               <button
                 key={mode}
                 onClick={() => setAgentMode(mode)}
@@ -647,6 +962,176 @@ export default function ChatInterface() {
                   className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50"
                 >
                   Generate Tests
+                </button>
+                {isLoading && (
+                  <button
+                    type="button"
+                    onClick={stopGeneration}
+                    className="px-6 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
+                  >
+                    Stop
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {agentMode === "sql" && (
+            <div className="space-y-2">
+              <textarea
+                value={sqlQuestion}
+                onChange={(e) => setSqlQuestion(e.target.value)}
+                placeholder={agentPlaceholders.sql}
+                className="w-full px-4 py-2 border rounded-lg resize-none dark:bg-gray-700 dark:border-gray-600"
+                rows={3}
+                disabled={isLoading}
+              />
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={!sqlQuestion.trim() || isLoading}
+                  className="px-6 py-2 bg-teal-600 text-white rounded-lg hover:bg-teal-700 disabled:opacity-50"
+                >
+                  Query
+                </button>
+                {isLoading && (
+                  <button
+                    type="button"
+                    onClick={stopGeneration}
+                    className="px-6 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
+                  >
+                    Stop
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {agentMode === "research" && (
+            <div className="space-y-2">
+              <textarea
+                value={researchQuery}
+                onChange={(e) => setResearchQuery(e.target.value)}
+                placeholder={agentPlaceholders.research}
+                className="w-full px-4 py-2 border rounded-lg resize-none dark:bg-gray-700 dark:border-gray-600"
+                rows={3}
+                disabled={isLoading}
+              />
+              <select
+                value={researchDepth}
+                onChange={(e) => setResearchDepth(e.target.value)}
+                className="w-full px-4 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                disabled={isLoading}
+              >
+                <option value="quick">Quick (2-3 sentences)</option>
+                <option value="standard">Standard (comprehensive)</option>
+                <option value="deep">Deep (detailed analysis)</option>
+              </select>
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={!researchQuery.trim() || isLoading}
+                  className="px-6 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  Research
+                </button>
+                {isLoading && (
+                  <button
+                    type="button"
+                    onClick={stopGeneration}
+                    className="px-6 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
+                  >
+                    Stop
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {agentMode === "project" && (
+            <div className="space-y-2">
+              <input
+                type="text"
+                value={projectName}
+                onChange={(e) => setProjectName(e.target.value)}
+                placeholder="Project name (e.g., E-commerce Platform)"
+                className="w-full px-4 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                disabled={isLoading}
+              />
+              <textarea
+                value={projectDesc}
+                onChange={(e) => setProjectDesc(e.target.value)}
+                placeholder="Project description (e.g., Build an e-commerce site with cart, payments, admin)..."
+                className="w-full px-4 py-2 border rounded-lg resize-none dark:bg-gray-700 dark:border-gray-600"
+                rows={2}
+                disabled={isLoading}
+              />
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={!projectName.trim() || !projectDesc.trim() || isLoading}
+                  className="px-6 py-2 bg-pink-600 text-white rounded-lg hover:bg-pink-700 disabled:opacity-50"
+                >
+                  Create Plan
+                </button>
+                {isLoading && (
+                  <button
+                    type="button"
+                    onClick={stopGeneration}
+                    className="px-6 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
+                  >
+                    Stop
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {agentMode === "github" && (
+            <div className="space-y-2">
+              <input
+                type="password"
+                value={githubToken}
+                onChange={(e) => setGithubToken(e.target.value)}
+                placeholder="GitHub Personal Access Token (optional, saves for session)"
+                className="w-full px-4 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                disabled={isLoading}
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={githubRepo}
+                  onChange={(e) => setGithubRepo(e.target.value)}
+                  placeholder="Repo (owner/repo)"
+                  className="w-full px-4 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                  disabled={isLoading}
+                />
+                <input
+                  type="text"
+                  value={githubPR}
+                  onChange={(e) => setGithubPR(e.target.value)}
+                  placeholder="PR Number"
+                  className="w-full px-4 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                  disabled={isLoading}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={githubIssue}
+                  onChange={(e) => setGithubIssue(e.target.value)}
+                  placeholder="Issue Number"
+                  className="w-full px-4 py-2 border rounded-lg dark:bg-gray-700 dark:border-gray-600"
+                  disabled={isLoading}
+                />
+              </div>
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="px-6 py-2 bg-gray-800 text-white rounded-lg hover:bg-gray-700 disabled:opacity-50"
+                >
+                  {githubToken ? "Save Token" : githubPR ? "Analyze PR" : "Triage Issue"}
                 </button>
                 {isLoading && (
                   <button

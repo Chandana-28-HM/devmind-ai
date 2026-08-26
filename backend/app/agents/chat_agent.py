@@ -1,12 +1,18 @@
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from app.ai.brain import brain
 from app.ai.providers import LLMMessage
-from app.agents.debug_agent import DebugAgent
-from app.agents.review_agent import CodeReviewAgent
-from app.agents.test_agent import TestAgent
+
+if TYPE_CHECKING:
+    from app.agents.debug_agent import DebugAgent
+    from app.agents.review_agent import CodeReviewAgent
+    from app.agents.test_agent import TestAgent
+    from app.agents.sql_agent import SQLAgent
+    from app.agents.research_agent import ResearchAgent
+    from app.agents.project_agent import ProjectManagerAgent
+    from app.agents.github_agent import GitHubAgent
 
 
 class ProjectContext:
@@ -157,12 +163,24 @@ When working with a project:
 class AgentRouter:
     def __init__(self):
         self.agents: dict[str, ChatAgent] = {}
-        self.debug_agent: DebugAgent | None = None
-        self.review_agent: CodeReviewAgent | None = None
-        self.test_agent: TestAgent | None = None
+        self.debug_agent = None
+        self.review_agent = None
+        self.test_agent = None
+        self.sql_agent = None
+        self.research_agent = None
+        self.project_agent = None
+        self.github_agent = None
         self.default_agent: ChatAgent | None = None
 
     def create_agent(self, name: str, project_path: str | None = None) -> ChatAgent:
+        from app.agents.debug_agent import DebugAgent
+        from app.agents.review_agent import CodeReviewAgent
+        from app.agents.test_agent import TestAgent
+        from app.agents.sql_agent import SQLAgent
+        from app.agents.research_agent import ResearchAgent
+        from app.agents.project_agent import ProjectManagerAgent
+        from app.agents.github_agent import GitHubAgent
+
         agent = ChatAgent(project_path)
         self.agents[name] = agent
 
@@ -170,6 +188,13 @@ class AgentRouter:
             self.debug_agent = DebugAgent(project_path)
             self.review_agent = CodeReviewAgent(project_path)
             self.test_agent = TestAgent(project_path)
+            self.sql_agent = SQLAgent(project_path)
+        else:
+            self.sql_agent = SQLAgent()
+        
+        self.research_agent = ResearchAgent()
+        self.project_agent = ProjectManagerAgent()
+        self.github_agent = GitHubAgent()
 
         if not self.default_agent:
             self.default_agent = agent
@@ -178,14 +203,26 @@ class AgentRouter:
     def get_agent(self, name: str) -> ChatAgent | None:
         return self.agents.get(name)
 
-    def get_debug_agent(self) -> DebugAgent | None:
+    def get_debug_agent(self):
         return self.debug_agent
 
-    def get_review_agent(self) -> CodeReviewAgent | None:
+    def get_review_agent(self):
         return self.review_agent
 
-    def get_test_agent(self) -> TestAgent | None:
+    def get_test_agent(self):
         return self.test_agent
+
+    def get_sql_agent(self):
+        return self.sql_agent
+
+    def get_research_agent(self):
+        return self.research_agent
+
+    def get_project_agent(self):
+        return self.project_agent
+
+    def get_github_agent(self):
+        return self.github_agent
 
     def get_default(self) -> ChatAgent | None:
         return self.default_agent
